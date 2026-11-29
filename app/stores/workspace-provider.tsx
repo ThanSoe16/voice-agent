@@ -16,6 +16,7 @@ type Stores = {
   credentials: ReturnType<typeof createCredentialsStore>;
   lab: StoreApi<SessionState<LabStatus>>;
   live: StoreApi<SessionState<VoiceStatus>>;
+  assistant: StoreApi<SessionState<VoiceStatus>>;
 };
 const WorkspaceContext = createContext<Stores | null>(null);
 
@@ -25,6 +26,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     credentials: createCredentialsStore(),
     lab: createSessionStore<LabStatus>(),
     live: createSessionStore<VoiceStatus>(),
+    assistant: createSessionStore<VoiceStatus>(),
   }));
   useEffect(() => {
     // Resolve saved credentials before marking the workspace ready, including
@@ -56,4 +58,5 @@ export function useSessionStore<T>(mode: WorkspaceMode, selector: (state: Sessio
 }
 
 export function useLabSessionApi() { return useStores().lab; }
-export function useVoiceSessionApi() { return useStores().live; }
+export function useVoiceSessionApi(channel: "live" | "assistant" = "live") { return useStores()[channel]; }
+export function useWorkspaceApi() { return useStores().workspace; }

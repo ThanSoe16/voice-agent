@@ -10,16 +10,23 @@ import type { VoiceStatus } from "../stores/session-store";
 import { buildVoiceAgentSettings, DeliveryController, deliverySettings, initialDelivery } from "./emotional-delivery";
 import { PcmPlayback } from "./pcm-playback";
 import { VoiceAgentTransport } from "./voice-agent-transport";
+import { NavigationController, type NavigationActions } from "./voice-navigation";
+import { WebsiteActionController, type WebsiteControls } from "./website-actions";
 
-export function useVoiceAgent() {
-  const store = useVoiceSessionApi();
+export function useVoiceAgent(navigation?: NavigationActions & { controls?: WebsiteControls; channel?: "live" | "assistant" }) {
+  const navigationRef = useRef(navigation);
+  useEffect(() => { navigationRef.current = navigation; }, [navigation]);
+  const channel = navigation?.channel ?? "live";
+  const store = useVoiceSessionApi(channel);
   const session = useStore(store, useShallow(selectSessionView<VoiceStatus>));
-  const saveSession = useWorkspaceStore(state => state.saveSession);
+  const persistSession = useWorkspaceStore(state => state.saveSession);
+  const saveSession = useCallback((conversation: Conversation) => { if (channel === "live") persistSession(conversation); }, [channel, persistSession]);
   const apiKey = useCredentialsStore(state => state.apiKey);
   const runtime = useRef<{
     transport?: VoiceAgentTransport;
     playback?: PcmPlayback;
     delivery?: DeliveryController;
+    website?: WebsiteActionController;
     context?: AudioContext;
     stream?: MediaStream;
     node?: AudioWorkletNode;
@@ -39,6 +46,7 @@ export function useVoiceAgent() {
     r.controller?.abort();
     r.transport?.close();
     r.delivery?.dispose();
+    r.website?.dispose();
     r.playback?.interrupt();
     clearInterval(r.clock);
     r.stream?.getTracks().forEach(track => track.stop());
@@ -52,6 +60,7 @@ export function useVoiceAgent() {
     }
     r.transport = undefined;
     r.delivery = undefined;
+    r.website = undefined;
     r.playback = undefined;
     r.context = undefined;
     r.stream = undefined;
@@ -71,19 +80,27 @@ export function useVoiceAgent() {
     const config = deliverySettings(settings);
     let forceAura = false;
     const turnMessageIds = new Set<string>();
+    const navigationController = navigationRef.current ? new NavigationController({
+      navigate: page => navigationRef.current?.navigate(page),
+      currentPath: () => navigationRef.current?.currentPath() ?? "/",
+    }) : undefined;
     const auraNotice = "Expressive TTS is unavailable. Using your main Aura voice with neutral delivery.";
     store.setState({ messages: [], error: "", warning: "", elapsed: 0, latency: null, status: "connecting", delivery: initialDelivery(config) });
     const r = runtime.current;
     const generation = r.generation;
+    if (navigationRef.current?.controls) r.website = new WebsiteActionController({
+      execute: command => navigationRef.current?.controls?.execute(command) ?? Promise.resolve({ error: "Website controls are unavailable." }),
+      getState: () => navigationRef.current?.controls?.getState() ?? {},
+    });
     const current = () => runtime.current.generation === generation;
     const fail = (error: string) => { if (current()) { store.setState({ error }); stop(); } };
     try {
-      if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) throw new Error("Voice calls need a modern browser on localhost or HTTPS.");
+      if (!window.navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) throw new Error("Voice calls need a modern browser on localhost or HTTPS.");
       const context = new AudioContext({ sampleRate: 24000 });
       r.context = context;
       await context.resume();
       if (!current()) return;
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      const stream = await window.navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
       if (!current()) { stream.getTracks().forEach(track => track.stop()); return; }
       r.stream = stream;
       await context.audioWorklet.addModule("/pcm-worklet.js");
@@ -107,7 +124,7 @@ export function useVoiceAgent() {
           if (!response.ok || typeof data.token !== "string") throw new Error(data.error || "Could not authorize the voice connection.");
           return data.token;
         },
-        settings: resuming => buildVoiceAgentSettings(settings, { sampleRate: context.sampleRate, resuming, history: r.conversation?.messages ?? [], forceAura, lastTone: r.delivery?.snapshot().tone }),
+        settings: resuming => buildVoiceAgentSettings(settings, { sampleRate: context.sampleRate, resuming, history: r.conversation?.messages ?? [], forceAura, lastTone: r.delivery?.snapshot().tone, navigation: Boolean(navigationController), websiteControl: Boolean(r.website) }),
         onReady: resuming => {
           if (!current()) return;
           if (!resuming) {
@@ -168,9 +185,13 @@ export function useVoiceAgent() {
               store.setState({ status: "thinking", warning: forceAura ? auraNotice : "" });
               break;
             case "FunctionCallRequest":
-              r.delivery?.request(message.functions, response => { r.transport?.send(response); });
+              navigationController?.request(message.functions, response => { r.transport?.send(response); });
+              void r.website?.request(message.functions, response => { if (current()) r.transport?.send(response); });
+              r.delivery?.request(Array.isArray(message.functions) ? message.functions.filter(call =>
+                !(navigationController && ["navigate_to_page", "get_current_page"].includes(call?.name))
+                && !(r.website && ["control_website", "get_workspace_state"].includes(call?.name))) : message.functions, response => { r.transport?.send(response); });
               break;
-            case "FunctionCallCancelled": r.delivery?.cancel(message.functions); break;
+            case "FunctionCallCancelled": r.delivery?.cancel(message.functions); r.website?.cancel(message.functions); break;
             case "AgentAudioDone": if (!r.playback?.pending) store.setState({ status: "listening" }); break;
             case "Warning":
               if (message.code === "SPEAK_REQUEST_FAILED" && config.enabled) {

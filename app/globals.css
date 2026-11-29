@@ -122,3 +122,45 @@
   .voice-panel .stage-footnote { margin-top: 8px; }
   .voice-panel .session-metrics > div { gap: 5px; }
 }
+
+.settings-page{max-width:760px;margin:0 auto 30px;padding:28px 32px;background:#fff;border:1px solid #e8dfef;border-radius:18px}
+@media(max-width:720px){.settings-page{padding:20px 18px}.page-footer{padding-bottom:70px}}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #17131e;
+  --foreground: #e4d8ef;
+  --muted: #b6a6c4;
+  --line: #3d3249;
+  --purple: #bd9aee;
+  --purple-light: #33243f;
+}
+html[data-theme="dark"] :is(.sidebar,.topbar,.voice-panel,.transcript-panel,.agent-strip,.recent-card,.history-stats>div,.history-panel,.settings-page,.modal) {
+  background: #211c2b;
+  border-color: #3d3249;
+}
+html[data-theme="dark"] :is(.sidebar-tip,.workspace-switch,.mode-tabs,.history-empty-inline,.voice-option,.voice-option.chosen,.setup-note,.settings-note,.transcript-notice,.audio-result,.message-user p,.search-field,.history-table th,.agent-mini-avatar,.recent-icon,.workspace-avatar,.nav-count,.brand-mark,.round-control,.transcript-composer) {
+  background: #2c2337;
+  border-color: #42354f;
+}
+html[data-theme="dark"] :is(.nav-item:hover,.nav-item.active,.mode-tabs button.selected,.suggestion:hover) {
+  background: #3a2b48;
+  color: #dcc2f5;
+}
+html[data-theme="dark"] :is(.page-heading h1,.voice-stage h2,.empty-transcript h3,.agent-strip-title strong,.history-heading h2,.history-stats strong,.session-title,.recent-card h3,.modal-head h2,.help-item h3,.setup-note strong,.voice-option strong,.field-label,.session-metrics strong,.message-meta strong) {
+  color: #e0ccec;
+}
+html[data-theme="dark"] :is(.page-heading p,.voice-stage>p,.stage-footnote,.empty-transcript p,.message p,.history-table td,.history-empty p,.history-empty-inline p,.history-empty-inline strong,.recent-card>div>span,.field-help,.modal-intro,.settings-note p,.help-item p,.setup-note p,.voice-option small,.agent-strip-config>span,.page-footer,.session-metrics>div>span,.nav-item,.breadcrumb strong,.transcript-header h2) {
+  color: #bba9ca;
+}
+html[data-theme="dark"] :is(.field-label input,.field-label textarea,.live-input,.live-input input,.search-field input,.transcript-composer textarea,.settings-page input,.modal input) {
+  background: #211a2b;
+  color: #e3d3ef;
+  border-color: #4d3b5d;
+}
+html[data-theme="dark"] :is(.transcript-header,.transcript-composer,.session-metrics,.history-table td,.history-table th,.settings-divider,.page-footer) { border-color: #3d3249; }
+html[data-theme="dark"] .button-purple { background: #9367bb; color: #fff; }
+html[data-theme="dark"] .button-outline { background: #2a2134; color: #d8c3e8; border-color: #5a426f; }
+html[data-theme="dark"] .button-dark { background: #d9c5ec; color: #2b1d37; }
+html[data-theme="dark"] .icon-button { color: #bba1d0; }
+html[data-theme="dark"] .error-banner { background: #38202e; border-color: #6f364e; color: #edb0c3; }

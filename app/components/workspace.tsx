@@ -1,21 +1,25 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { VoiceAssistant } from "./voice-assistant";
+import { navigationPages, type NavigationPage } from "../lib/voice-navigation";
 import { useShallow } from "zustand/react/shallow";
-import { Icon } from "./components/ui-icon";
-import type { Conversation, Message } from "./lib/types";
-import { durationLabel } from "./lib/types";
-import { dateLabel, downloadSession, voiceLabel } from "./lib/conversations";
-import { WorkspaceProvider, useCredentialsStore, useWorkspaceStore } from "./stores/workspace-provider";
-import { AgentSettingsForm } from "./components/agent-settings-form";
-import { ApiKeyNotice } from "./components/api-key-notice";
-import { SpeechComposer, LiveComposer } from "./components/speech-composer";
-import { HistoryView } from "./components/history-view";
-import { VoiceOrb, Waveform } from "./components/voice-visualizer";
-import { useVoiceAgent } from "./lib/use-voice-agent";
-import { useSpeechLab } from "./lib/use-speech-lab";
-import { deliverySettings } from "./lib/emotional-delivery";
+import { Icon } from "./ui-icon";
+import type { Conversation, Message } from "../lib/types";
+import { durationLabel } from "../lib/types";
+import { dateLabel, downloadSession, voiceLabel } from "../lib/conversations";
+import { useCredentialsStore, useWorkspaceStore, useWorkspaceApi, useVoiceSessionApi, useLabSessionApi } from "../stores/workspace-provider";
+import { AgentSettingsForm } from "./agent-settings-form";
+import { ApiKeyNotice } from "./api-key-notice";
+import { SpeechComposer, LiveComposer } from "./speech-composer";
+import { HistoryView } from "./history-view";
+import { VoiceOrb, Waveform } from "./voice-visualizer";
+import { useVoiceAgent } from "../lib/use-voice-agent";
+import { useSpeechLab } from "../lib/use-speech-lab";
+import { createWebsiteControls, type WebsiteControls } from "../lib/website-actions";
+import { deliverySettings } from "../lib/emotional-delivery";
 
 const exampleMessages: Message[] = [
   { id: "example-1", role: "assistant", content: "Hey there! I'm your AI voice assistant. What would you like to talk about today?", at: 0 },
@@ -35,31 +39,60 @@ function Modal({ children, title, onClose, sheet = false }: { children: React.Re
   </dialog>;
 }
 
-export default function Home() {
-  return <WorkspaceProvider><Workspace /></WorkspaceProvider>;
-}
-
-function Workspace() {
+export function Workspace({ children }: { children: React.ReactNode }) {
+  const workspace = useWorkspaceApi();
+  const liveSession = useVoiceSessionApi();
+  const labSession = useLabSessionApi();
+  const theme = useWorkspaceStore(state => state.theme);
+  const setTheme = useWorkspaceStore(state => state.setTheme);
+  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  const pathname = usePathname();
+  const router = useRouter();
+  const view = pathname === "/history" ? "history" : pathname === "/settings" ? "settings" : "playground";
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [navigationNotice, setNavigationNotice] = useState("");
+  function setView(next: "playground" | "history") { router.push(next === "history" ? "/history" : "/"); }
+  function navigate(page: NavigationPage) {
+    setDialog(null);
+    router.push(page.href);
+    setNavigationNotice(`Opening ${page.label}.`);
+  }
   const {
-    view, mode, settings, sessions, hydrated, dialog, selected, notice, storageError,
-    pendingDelete, formRevision, setView, setDialog, setNotice, setPendingDelete,
+    mode, settings, sessions, hydrated, dialog, selected, notice, storageError,
+    pendingDelete, formRevision, setDialog, setNotice, setPendingDelete,
     startNewSession, selectMode, selectSession, deleteSession,
   } = useWorkspaceStore(useShallow(state => ({
-    view: state.view, mode: state.mode, settings: state.settings, sessions: state.sessions,
+    mode: state.mode, settings: state.settings, sessions: state.sessions,
     hydrated: state.hydrated, dialog: state.dialog, selected: state.selected,
     notice: state.notice, storageError: state.storageError, pendingDelete: state.pendingDelete,
-    formRevision: state.formRevision, setView: state.setView, setDialog: state.setDialog,
+    formRevision: state.formRevision, setDialog: state.setDialog,
     setNotice: state.notify, setPendingDelete: state.requestDelete, startNewSession: state.newSession,
     selectMode: state.changeMode, selectSession: state.openSession, deleteSession: state.deleteSession,
   })));
   const transcriptBody = useRef<HTMLDivElement>(null);
   const apiKey = useCredentialsStore(state => state.apiKey);
   const configured = apiKey ? true : hydrated ? false : null;
-  const voice = useVoiceAgent();
+  const controls: WebsiteControls = createWebsiteControls({
+    workspace,
+    busy: () => liveSession.getState().status !== "idle" || labSession.getState().status !== "idle",
+    navigate: path => { setDialog(null); router.push(path); },
+    newSession,
+    currentSession: currentConversation,
+    exportSession: downloadSession,
+    copyTranscript: session => navigator.clipboard.writeText(session.messages.map(message => `${message.role === "user" ? "You" : "Agent"}: ${message.content}`).join("\n\n")),
+    scroll: direction => {
+      const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+      if (direction === "top" || direction === "bottom") window.scrollTo({ top: direction === "top" ? 0 : document.documentElement.scrollHeight, behavior });
+      else window.scrollBy({ top: window.innerHeight * (direction === "down" ? 0.8 : -0.8), behavior });
+    },
+  });
+  const voice = useVoiceAgent({ navigate, currentPath: () => window.location.pathname, controls });
+  const assistant = useVoiceAgent({ navigate, currentPath: () => window.location.pathname, controls, channel: "assistant" });
   const lab = useSpeechLab();
   const active = mode === "live" ? voice : lab;
   const deliveryConfig = deliverySettings(settings);
-  const busy = active.status !== "idle";
+  const busy = voice.status !== "idle" || lab.status !== "idle";
+  const voiceConnected = [voice.status, assistant.status].some(status => status !== "idle" && status !== "connecting");
   const recording = mode === "lab" ? lab.status === "recording" : voice.status !== "idle" && voice.status !== "connecting";
   const processing = ["processing", "generating", "connecting"].includes(active.status);
   const messages = selected?.messages || active.messages;
@@ -72,9 +105,16 @@ function Workspace() {
   }, [messages.length]);
   useEffect(() => { if (!notice) return; const timeout = setTimeout(() => setNotice(""), 3500); return () => clearTimeout(timeout); }, [notice, setNotice]);
 
-  function newSession() { voice.reset(); lab.reset(); startNewSession(); }
+  function currentConversation(): Conversation | null {
+    const current = workspace.getState();
+    if (current.selected) return current.selected;
+    const session = current.mode === "live" ? liveSession.getState() : labSession.getState();
+    if (!session.messages.length) return null;
+    return { id: "current", title: "Voice playground session", startedAt: Date.now(), duration: session.elapsed, voice: current.settings.voice, messages: session.messages, mode: current.mode };
+  }
+  function newSession() { voice.reset(); lab.reset(); startNewSession(); router.push("/"); }
   function changeMode(next: "lab" | "live") { if (!busy) selectMode(next); }
-  function openSession(session: Conversation) { if (!busy) selectSession(session); }
+  function openSession(session: Conversation) { if (!busy) { selectSession(session); router.push("/"); } }
   function sample() { openSession({ id: "example", title: "A coffee shop conversation", startedAt: Date.now(), duration: 32, messages: exampleMessages, voice: "aura-2-thalia-en", mode: "live", demo: true }); }
   async function copyTranscript() {
     try { await navigator.clipboard.writeText(messages.map(message => `${message.role === "user" ? "You" : "Agent"}: ${message.content}`).join("\n\n")); setNotice("Transcript copied to clipboard"); }
@@ -93,7 +133,7 @@ function Workspace() {
       <nav aria-label="Main navigation">
         <button className={`nav-item ${view === "playground" ? "active" : ""}`} onClick={() => setView("playground")}><Icon name="wave" />Playground<span className="nav-active-dot" /></button>
         <button className={`nav-item ${view === "history" ? "active" : ""}`} onClick={() => setView("history")}><Icon name="history" />Session history<span className="nav-count">{sessions.length}</span></button>
-        <button className="nav-item" onClick={() => setDialog("settings")}><Icon name="settings" />Agent settings</button>
+        <button className={`nav-item ${view === "settings" ? "active" : ""}`} onClick={() => router.push("/settings")}><Icon name="settings" />Agent settings</button>
       </nav>
       <div className="sidebar-bottom">
         <div className="sidebar-tip"><span className="tip-icon"><Icon name="sparkles" size={19} /></span><h3>From hello to what&apos;s next.</h3><p>A space to experiment, listen, and make your agent feel more human.</p><button onClick={() => { setView("playground"); sample(); }} disabled={busy}>Explore an example<Icon name="play" size={14} /></button></div>
@@ -103,10 +143,10 @@ function Workspace() {
     </aside>
 
     <div className="main-shell">
-      <header className="topbar"><div className="breadcrumb"><span>Workspace</span><Icon name="chevron" size={13} /><strong>{view === "history" ? "Session history" : "Playground"}</strong></div><div className="topbar-actions"><span className={`connection-pill ${configured === false ? "not-configured" : ""}`}><span className={voice.status !== "idle" && voice.status !== "connecting" ? "status-dot pulse" : "status-dot"} />{voice.status !== "idle" && voice.status !== "connecting" ? "Agent connected" : configured === true ? "API key configured" : configured === false ? "API key needed" : "Checking connection"}</span><button className="icon-button help-button" onClick={() => setDialog("help")} aria-label="How Vocal works"><Icon name="info" size={19} /></button><span className="top-avatar">Y</span></div></header>
+      <header className="topbar"><div className="breadcrumb"><span>Workspace</span><Icon name="chevron" size={13} /><strong>{view === "history" ? "Session history" : view === "settings" ? "Agent settings" : "Playground"}</strong></div><div className="topbar-actions"><span className={`connection-pill ${configured === false ? "not-configured" : ""}`}><span className={voiceConnected ? "status-dot pulse" : "status-dot"} />{voiceConnected ? "Agent connected" : configured === true ? "API key configured" : configured === false ? "API key needed" : "Checking connection"}</span><button className="icon-button" onClick={() => setTheme(theme === "light" ? "dark" : "light")} aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`} title={`Switch to ${theme === "light" ? "dark" : "light"} mode`}><Icon name="sparkles" size={19} /></button><button className="icon-button help-button" onClick={() => setDialog("help")} aria-label="How Vocal works"><Icon name="info" size={19} /></button><span className="top-avatar">Y</span></div></header>
       <main className="main-content">
         <div className={view === "playground" ? "playground-viewport" : undefined}>
-        <div className="page-heading"><div><div className="eyebrow heading-eyebrow"><span />THE VOICE WORKSPACE</div><h1>{view === "history" ? "Every conversation, kept." : "Good conversations start here."}</h1><p>{view === "history" ? "Revisit your tests, find the details, and keep improving." : "Talk to your agent. Try something new. Make every interaction better."}</p></div><button className="button button-dark" onClick={newSession}><Icon name="plus" size={18} />New session</button></div>
+        <div className="page-heading"><div><div className="eyebrow heading-eyebrow"><span />THE VOICE WORKSPACE</div><h1>{view === "history" ? "Every conversation, kept." : view === "settings" ? "Make the voice yours." : "Good conversations start here."}</h1><p>{view === "history" ? "Revisit your tests, find the details, and keep improving." : view === "settings" ? "Connect your account and shape how your assistant sounds." : "Talk to your agent. Try something new. Make every interaction better."}</p></div><button className="button button-dark" onClick={newSession}><Icon name="plus" size={18} />New session</button></div>
 
         {configured === false && <ApiKeyNotice onSetKey={() => setDialog("api-key")} />}
 
@@ -124,7 +164,7 @@ function Workspace() {
                 <Waveform mode={mode} recording={recording} />
                 <div className="voice-controls">
                   <button className={`round-control ${active.muted ? "muted" : ""}`} onClick={active.toggleMute} disabled={!recording || Boolean(selected)} aria-label={active.muted ? "Unmute microphone" : "Mute microphone"} title={active.muted ? "Unmute microphone" : "Mute microphone"}><Icon name={active.muted ? "muted" : "mic"} size={19} /></button>
-                  <button className={`button start-button ${recording ? "stop-button" : ""}`} disabled={processing || (configured === null && !selected && !busy)} onClick={() => { if (!selected && !busy && configured !== true) { setDialog("api-key"); return; } if (selected) { newSession(); return; } if (recording || (mode === "live" && busy)) active.stop(); else if (mode === "live") void voice.start(settings); else void lab.start(settings.voice); }}><Icon name={processing ? "wave" : recording ? "stop" : configured === false ? "settings" : "mic"} size={19} />{selected ? "Start your own session" : processing ? "Please wait…" : recording ? mode === "lab" ? "Stop recording" : "End conversation" : configured === false ? "Set API key" : configured === null ? "Checking API key…" : mode === "lab" ? "Start recording" : "Start conversation"}</button>
+                  <button className={`button start-button ${recording ? "stop-button" : ""}`} disabled={processing || (configured === null && !selected && !busy)} onClick={() => { if (!selected && !busy && configured !== true) { setDialog("api-key"); return; } if (selected) { newSession(); return; } if (recording || (mode === "live" && busy)) active.stop(); else if (mode === "live") { assistant.stop(); void voice.start(settings); } else { assistant.stop(); void lab.start(settings.voice); } }}><Icon name={processing ? "wave" : recording ? "stop" : configured === false ? "settings" : "mic"} size={19} />{selected ? "Start your own session" : processing ? "Please wait…" : recording ? mode === "lab" ? "Stop recording" : "End conversation" : configured === false ? "Set API key" : configured === null ? "Checking API key…" : mode === "lab" ? "Start recording" : "Start conversation"}</button>
                   <button className="round-control" onClick={() => setDialog("settings")} aria-label="Configure voice and agent" title="Configure voice and agent" disabled={busy}><Icon name="settings" size={19} /></button>
                 </div>
                 <span className="stage-footnote">{selected ? "No microphone is active in this preview" : recording ? mode === "live" && deliveryConfig.enabled ? voice.warning || `Microphone active · ${voice.delivery.tone} · session expressivity ${voice.delivery.expressivity}` : "Your microphone is active" : configured === false ? "Add your Deepgram API key to get started." : mode === "lab" ? "Record a thought. We'll take it from there." : "Microphone access is requested when you start"}</span>
@@ -149,15 +189,20 @@ function Workspace() {
           <div className="agent-strip"><div className="agent-strip-title"><span className="agent-mini-avatar"><Icon name="wave" size={20} /></span><div><strong>{settings.name}</strong><span>Powered by Deepgram</span></div></div><div className="agent-strip-config"><span><span className="config-caption">VOICE</span>{mode === "live" && busy && voice.delivery.neutralFallback ? "Neutral fallback" : voiceLabel(mode === "live" ? voice.activeVoice || (deliveryConfig.enabled ? deliveryConfig.voice : settings.voice) : settings.voice)}</span><span><span className="config-caption">LANGUAGE</span>English</span><span><span className="config-caption">TRANSCRIPTION</span>Nova-3</span></div><button className="button button-outline small-button" onClick={() => setDialog("settings")} disabled={busy}><Icon name="settings" size={15} />Configure agent</button></div>
 
           <section className="recent-section"><div className="section-heading"><div><h2>Recent sessions</h2><span>Your experiments, all in one place.</span></div><button className="text-button" onClick={() => setView("history")}>View all sessions<Icon name="chevron" size={14} /></button></div>{sessions.length ? <div className="recent-grid">{sessions.slice(0, 3).map(session => <button className="recent-card" key={session.id} onClick={() => openSession(session)} disabled={busy}><span className="recent-icon"><Icon name={session.mode === "lab" ? "mic" : "chat"} size={18} /></span><div><h3>{session.title}</h3><span>{dateLabel(session.startedAt)}</span><div className="recent-meta"><span><Icon name="clock" size={12} />{durationLabel(session.duration)}</span><span>{session.messages.length} messages</span><span>{session.mode === "lab" ? "Speech lab" : "Live agent"}</span></div></div><Icon name="chevron" size={15} /></button>)}</div> : <div className="history-empty-inline"><span className="recent-icon"><Icon name="history" size={20} /></span><div><strong>Your first session is the start of something.</strong><p>Record or start a conversation. Your transcript will be saved here automatically.</p></div><span className="empty-history-tag">Ready when you are</span></div>}</section>
-        </> : <>
+        </> : view === "settings" ? <section className="settings-page" aria-label="Agent settings"><AgentSettingsForm key={formRevision} busy={busy} onClose={() => router.push("/")} /></section> : <>
           <HistoryView busy={busy} onNewSession={newSession} onOpenSession={openSession} />
         </>}
+        {children}
         <footer className="page-footer"><span><Icon name="shield" size={14} />Your space to experiment. History stays in this browser.</span><span>Built for better conversations<span className="footer-wave"><Icon name="wave" size={15} /></span></span></footer>
       </main>
     </div>
 
+    <VoiceAssistant open={assistantOpen} onOpen={() => { setNavigationNotice(""); setAssistantOpen(true); }} onClose={() => { assistant.stop(); setAssistantOpen(false); }} voice={assistant} controls={controls} configured={configured === true} ready={hydrated} currentPage={navigationPages.find(page => page.href === pathname)?.label ?? "Playground"} navigationNotice={navigationNotice} onNavigate={navigate} onConfigure={() => { assistant.stop(); setAssistantOpen(false); router.push("/settings"); }} onStart={() => {
+      if (busy) { setNavigationNotice("End the playground recording or conversation before starting your assistant."); return; }
+      void assistant.start({ ...settings, greeting: "Hi! I can help you navigate, search your sessions, and control this workspace. What would you like to do?" });
+    }} />
     {notice && <div className="toast" role="status"><Icon name="check" size={17} />{notice}</div>}
-    {(dialog === "settings" || dialog === "api-key") && <Modal title="Make the voice yours." sheet onClose={() => setDialog(null)}><AgentSettingsForm busy={busy} focusApiKey={dialog === "api-key"} onClose={() => setDialog(null)} /></Modal>}
+    {(dialog === "settings" || dialog === "api-key") && <Modal title="Make the voice yours." sheet onClose={() => setDialog(null)}><AgentSettingsForm key={formRevision} busy={busy} focusApiKey={dialog === "api-key"} onClose={() => setDialog(null)} /></Modal>}
     {dialog === "help" && <Modal title="A playground for your voice." onClose={() => setDialog(null)}><p className="modal-intro">A simple space to test the pieces of a great conversation.</p><div className="help-item"><span><Icon name="mic" /></span><div><h3>Speech lab</h3><p>Record your voice, stop to transcribe it with Nova-3, then generate speech with an Aura-2 voice. You can also type your own text.</p></div></div><div className="help-item"><span><Icon name="sparkles" /></span><div><h3>Live agent</h3><p>Have a two-way voice conversation with Deepgram&apos;s Voice Agent API. Speak, interrupt, or send text while your agent listens.</p></div></div><div className="help-item"><span><Icon name="history" /></span><div><h3>Keep the useful parts</h3><p>Transcripts are saved in this browser. Copy or export them anytime. Audio is sent to Deepgram for processing; recordings are not saved in your history.</p></div></div><div className="setup-note"><strong>{configured ? "Your Deepgram API key is configured." : "Connect your Deepgram account"}</strong><p>Open Agent settings, paste your Deepgram API key, and click Save API key. It is stored in this browser. Live Agent connections need a key with Member or higher permissions and Voice Agent access. Only the key saved in settings is used for voice requests.</p></div><button className="button button-purple settings-done" onClick={() => setDialog(null)}>Got it</button></Modal>}
     {pendingDelete && <Modal title="Delete this session?" onClose={() => setPendingDelete(null)}><p className="modal-intro">“{pendingDelete.title}” will be removed from this browser. This cannot be undone.</p><div className="delete-actions"><button className="button button-outline" onClick={() => setPendingDelete(null)}>Keep session</button><button className="button button-danger" onClick={() => { deleteSession(pendingDelete.id); }}><Icon name="trash" size={16} />Delete session</button></div></Modal>}
   </div>;

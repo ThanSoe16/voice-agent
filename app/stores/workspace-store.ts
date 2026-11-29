@@ -11,6 +11,7 @@ type WorkspaceStorage = Pick<Storage, "getItem" | "setItem">;
 // Retain the original keys so existing sessions and preferences survive this refactor.
 const HISTORY_KEY = "vocal.sessions.v1";
 const SETTINGS_KEY = "vocal.settings.v1";
+const THEME_KEY = "vocal.theme.v1";
 
 export function isConversation(value: unknown): value is Conversation {
   if (!value || typeof value !== "object") return false;
@@ -52,10 +53,14 @@ export type WorkspaceState = {
   storageError: string;
   pendingDelete: Conversation | null;
   formRevision: number;
+  historyQuery: string;
+  theme: "light" | "dark";
   hydrate: (storage?: WorkspaceStorage) => void;
   setView: (view: WorkspaceView) => void;
   changeMode: (mode: WorkspaceMode) => void;
-  setSettings: (settings: AgentSettings) => void;
+  setSettings: (settings: AgentSettings, refreshForm?: boolean) => void;
+  setHistoryQuery: (query: string) => void;
+  setTheme: (theme: "light" | "dark") => void;
   saveSession: (session: Conversation) => void;
   openSession: (session: Conversation) => void;
   newSession: () => void;
@@ -79,6 +84,8 @@ export function createWorkspaceStore() {
     storageError: "",
     pendingDelete: null,
     formRevision: 0,
+    historyQuery: "",
+    theme: "light",
     hydrate: suppliedStorage => {
       if (get().hydrated) return;
       const loaded: Partial<WorkspaceState> = { hydrated: true };
@@ -95,11 +102,17 @@ export function createWorkspaceStore() {
       } catch {
         loaded.storageError = "Saved preferences could not be read. You can configure your agent again.";
       }
+      try {
+        const theme = storage?.getItem(THEME_KEY);
+        if (theme === "light" || theme === "dark") loaded.theme = theme;
+      } catch { /* Retain the default theme if storage is unavailable. */ }
       set(loaded);
     },
     setView: view => set({ view }),
     changeMode: mode => set(state => ({ mode, selected: null, formRevision: state.formRevision + 1 })),
-    setSettings: settings => set({ settings: { ...settings } }),
+    setSettings: (settings, refreshForm = false) => set(state => ({ settings: { ...settings }, formRevision: state.formRevision + (refreshForm ? 1 : 0) })),
+    setHistoryQuery: historyQuery => set({ historyQuery }),
+    setTheme: theme => set({ theme }),
     saveSession: session => set(state => ({
       sessions: [{ ...session, messages: [...session.messages] }, ...state.sessions.filter(item => item.id !== session.id)].slice(0, 100),
     })),
@@ -123,6 +136,7 @@ export function createWorkspaceStore() {
     try {
       if (state.sessions !== previous.sessions) storage.setItem(HISTORY_KEY, JSON.stringify(state.sessions));
       if (state.settings !== previous.settings) storage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+      if (state.theme !== previous.theme) storage.setItem(THEME_KEY, state.theme);
     } catch {
       store.setState({ storageError: "Your browser could not save this session. Export the transcript to keep a copy." });
     }

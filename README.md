@@ -14,6 +14,8 @@ If Live Agent reports **403 / insufficient permissions**, open Deepgram Console 
 
 ## Workspace
 
+- **Ask Vocal:** click the floating button to open the assistant popup on any page. Choose **Start voice**, allow microphone access, and say “take me to session history”, “open agent settings”, or “go to the playground”. Ask “where am I?” to hear your current location. The same voice connection stays active as you navigate; **End voice**, closing the popup, or leaving the app releases the microphone. You can also type navigation commands or click destination chips without an API key. Voice requires the saved Deepgram key. The assistant can navigate and perform the supported workspace actions listed below. A deletion request opens an on-screen confirmation; only clicking **Delete session** removes the session.
+- **Page routes:** Playground is `/`, Session history is `/history`, and Agent settings is `/settings`. Direct links, refresh, and browser back/forward work. The shared workspace layout retains audio state and the popup during navigation.
 - **Speech lab:** record microphone audio, stop to transcribe with Nova-3, and generate MP3 speech with one of four Aura-2 voices. You can also enter text directly.
 - **Live agent:** a two-way Voice Agent API session with streamed microphone audio, spoken replies, interruptions, text input, and transcript updates.
 - **Agent settings:** change the voice, agent name, greeting, and live agent instructions. Settings are saved in the browser. Use **Test voice** below the main voice choices or inside Expressive TTS to hear the selected voice. Flux samples use the selected session expressivity. Samples use your saved settings key, play one at a time, and stop when settings close or a voice/delivery control changes; they do not start a microphone session or add history.
@@ -24,9 +26,41 @@ Speech lab transcribes after recording stops. Live Agent mode streams audio cont
 
 ## State and forms
 
-Zustand stores are created inside `WorkspaceProvider`, so each rendered workspace has its own state. `app/stores/workspace-store.ts` owns navigation, dialogs, settings, and saved sessions. It keeps the original browser storage keys, preserving existing history and preferences. `credentials-store.ts` uses Zustand persist with deferred client hydration to store only the Deepgram API key, separately from conversations and agent settings. `session-store.ts` holds transient audio and connection state; the visualizer subscribes to microphone levels separately from the page.
+Zustand stores are created inside `WorkspaceProvider`, so each rendered workspace has its own state. `app/stores/workspace-store.ts` owns workspace mode, dialogs, settings, and saved sessions. Page navigation follows the Next.js route. It keeps the original browser storage keys, preserving existing history and preferences. `credentials-store.ts` uses Zustand persist with deferred client hydration to store only the Deepgram API key, separately from conversations and agent settings. `session-store.ts` holds transient audio and connection state; the visualizer subscribes to microphone levels separately from the page.
 
-React Hook Form owns the agent settings, speech composer, live message composer, and history search inputs. Audio streams, WebSockets, and playback nodes stay in refs inside the audio hooks. They are never persisted.
+React Hook Form owns the agent settings, speech composer, and live message composer. The history search query is shared in Zustand so voice commands and the search input update the same results. Audio streams, WebSockets, and playback nodes stay in refs inside the audio hooks. They are never persisted.
+
+The voice assistant uses Deepgram [client-side function calls](https://developers.deepgram.com/reference/voice-agent/voice-agent) for `navigate_to_page` and `get_current_page`. `app/lib/voice-navigation.ts` defines the supported destinations and validates tool arguments. Navigation is driven by explicit tool calls, rather than matching words in a live transcript. Duplicate calls execute once per connection session, and unknown destinations receive an error. Navigation and website tools are available in the main Live agent as well as the popup, alongside Expressive TTS tools. The popup has its own transient session store, connection, and transcript, and does not add its control conversation to session history. Opening a saved session, switching modes, and creating a new playground session keep the popup connected. Starting a playground recording or live conversation ends the popup voice connection, so only one voice experience uses the microphone at a time.
+
+
+## Voice website controls
+
+Click **Ask Vocal**, then **Start voice**. Add your Deepgram key in Agent settings if needed, and allow microphone access. **What can I say?** inside the popup lists 15 actions with examples. Every example can also be typed without connecting to Deepgram.
+
+| Request | Result |
+| --- | --- |
+| “Open agent settings” / “Go to session history” | Navigate to a real page while the assistant stays open. |
+| “Where am I?” | Identify the current page. |
+| “Start a new session” | Clear the playground; keep the assistant connected. Does not start recording. |
+| “Switch to speech lab” / “Switch to live agent” | Select the testing mode. |
+| “Search history for coffee” / “Clear search” | Update the visible history search, including transcript text. |
+| “Open my latest session” | Open the most recent saved transcript. Live voice can also select a session by title after inspecting available sessions. |
+| “Copy the current transcript” / “Export the current transcript” | Copy or request a transcript download. Browser restrictions may require using the on-screen button. |
+| “Export my latest session” | Request a download of the latest saved session. |
+| “Delete my latest session” | Open a confirmation dialog. Click **Delete session** to finish, or say “cancel deletion”. Voice cannot confirm deletion. |
+| “Switch to dark mode” / “Switch to light mode” | Change the theme and save it in this browser. A theme button is also available in the top bar. |
+| “Change the voice to Apollo” | Set an Aura voice for the next session (Thalia, Andromeda, Helena, or Apollo), turning off Expressive TTS so the selected voice is used. |
+| “Name my agent Alex” | Update the saved agent name. |
+| “Set the greeting to Hello there” | Update the next session greeting. |
+| “Set the instructions to Be a friendly guide” | Replace the saved agent instructions with your supplied text. |
+| “Scroll down” / “Scroll to the top” | Scroll the main page. |
+| “Show help” / “Cancel” | Open help or dismiss a dialog. |
+
+End any active playground recording/conversation before changing its mode, opening a saved session, deleting a session, or changing agent preferences. These restrictions do not apply to the separate popup voice connection. Settings changes take effect on the next session. Changes to credentials remain manual.
+
+`app/lib/website-actions.ts` contains the command registry, validation, action handlers, and text-command parser. To extend this to another site, register its actual routes and action handlers there. The assistant can only operate controls wired into this app; it does not control arbitrary websites, and this workspace has no products or payment flow.
+
+Validation: 73 automated tests cover the existing voice pipeline plus command dispatch, actual store updates, search, exports, preference validation, theme persistence, pending deletion, busy sessions, malformed requests, cancellation, and tool registration across reconnect/fallback. TypeScript and ESLint pass. Local HTTP rendering works. Live microphone and visual browser checks remain unverified because browser control is unavailable in this environment; the production build retains the existing Turbopack helper-process port-binding limitation.
 
 ## API routes
 

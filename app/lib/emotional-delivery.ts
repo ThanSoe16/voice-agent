@@ -1,5 +1,7 @@
 import { defaultEmotionalDelivery, fluxVoices, responseTones } from "./types";
 import type { AgentSettings, EmotionalDeliverySettings, Expressivity, Message, ResponseTone, SpeechDelivery, SpokenResponse } from "./types";
+import { navigationFunctions, navigationPrompt } from "./voice-navigation";
+import { websiteFunctions, websitePrompt } from "./website-actions";
 
 // Application policy, not Deepgram emotion labels. Adjust this mapping after
 // auditioning real speech; nonzero Flux expressivity values are experimental.
@@ -68,14 +70,16 @@ function decodeToneMetadata(value: unknown): { tone: ResponseTone; valid: boolea
 }
 export function parseToneMetadata(value: unknown): ResponseTone { return decodeToneMetadata(value).tone; }
 
-export function buildVoiceAgentSettings(settings: AgentSettings, options: { sampleRate: number; resuming: boolean; history: Message[]; forceAura?: boolean; lastTone?: ResponseTone }) {
+export function buildVoiceAgentSettings(settings: AgentSettings, options: { sampleRate: number; resuming: boolean; history: Message[]; forceAura?: boolean; lastTone?: ResponseTone; navigation?: boolean; websiteControl?: boolean }) {
   const think = deliveryThinkSettings(settings, options.forceAura ? 0 : undefined);
   return {
     type: "Settings",
     audio: { input: { encoding: "linear16", sample_rate: options.sampleRate }, output: { encoding: "linear16", sample_rate: 24000, container: "none" } },
     agent: {
       listen: { provider: { type: "deepgram", model: "nova-3", language: "en" } },
-      think: { provider: { type: "open_ai", model: "gpt-4o-mini" }, ...think, prompt: think.prompt + (options.resuming && options.lastTone ? `\nContinuing the conversation with response tone ${options.lastTone}.` : "") },
+      think: { provider: { type: "open_ai", model: "gpt-4o-mini" }, ...think,
+        ...(options.navigation || options.websiteControl ? { functions: [...(think.functions ?? []), ...(options.navigation ? navigationFunctions : []), ...(options.websiteControl ? websiteFunctions : [])] } : {}),
+        prompt: think.prompt + (options.navigation ? navigationPrompt : "") + (options.websiteControl ? websitePrompt : "") + (options.resuming && options.lastTone ? `\nContinuing the conversation with response tone ${options.lastTone}.` : "") },
       speak: options.forceAura ? { provider: { type: "deepgram", version: "v1", model: settings.voice } } : speakSettings(settings),
       ...(options.resuming ? { context: { messages: options.history.slice(-40).map(message => ({ type: "History", role: message.role, content: message.content })) } } : { greeting: settings.greeting }),
     },
